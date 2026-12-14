@@ -22,10 +22,10 @@ pub fn Logo(#[prop(default = 24)] width: u32) -> impl IntoView {
             aria-label="T4"
             role="img"
         >
-            <path d="M24 30H12V18H24V30Z" fill="#4B4646" />
-            <path d="M6 0H12V12H24V18H12V30H24V36H6V18H0V12H6V0Z" fill="#B7B1B1" />
-            <path d="M48 24H42V12H48V24Z" fill="#4B4646" />
-            <path d="M36 6H42V24H48V6H54V24H60V30H54V36H48V30H36V6Z" fill="#F1ECEC" />
+            <path d="M24 30H12V18H24V30Z" fill="#52525b" />
+            <path d="M6 0H12V12H24V18H12V30H24V36H6V18H0V12H6V0Z" fill="#a1a1aa" />
+            <path d="M48 24H42V12H48V24Z" fill="#52525b" />
+            <path d="M36 6H42V24H48V6H54V24H60V30H54V36H48V30H36V6Z" fill="#fafafa" />
         </svg>
     }
 }
@@ -405,8 +405,34 @@ fn tick_label(value: f64, span: f64) -> String {
     }
 }
 
-/// A real line chart: actual points, readable axes and a legend. No simulated
-/// series and no decorative gradients.
+/// Smooths a series with a simple centered moving average.
+fn smooth_points(points: &[(f64, f64)], window: usize) -> Vec<(f64, f64)> {
+    if window <= 1 || points.len() < 3 {
+        return points.to_vec();
+    }
+    let half = window / 2;
+    points
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, _))| {
+            let start = i.saturating_sub(half);
+            let end = (i + half + 1).min(points.len());
+            let mut sum = 0.0;
+            let mut count = 0usize;
+            for &(_, y) in &points[start..end] {
+                if y.is_finite() {
+                    sum += y;
+                    count += 1;
+                }
+            }
+            let avg = if count > 0 { sum / count as f64 } else { 0.0 };
+            (x, avg)
+        })
+        .collect()
+}
+
+/// A real line chart: actual points, readable axes, optional smoothing,
+/// and interactive hover crosshair readout.
 #[component]
 pub fn LineChart(
     series: Signal<Vec<ChartSeries>>,
@@ -414,23 +440,24 @@ pub fn LineChart(
     #[prop(default = "step")] x_label: &'static str,
     #[prop(default = "")] y_label: &'static str,
 ) -> impl IntoView {
-    let legend = move || {
-        series
-            .get()
-            .into_iter()
-            .map(|s| {
-                view! {
-                    <span class="legend-item">
-                        <i class="legend-swatch" style=format!("background:{}", s.color)></i>
-                        {s.label}
-                    </span>
-                }
-            })
-            .collect_view()
-    };
+    let hover_ratio = create_rw_signal(None::<f64>);
+    let smooth = create_rw_signal(false);
 
-    let plot = move || {
-        let data = series.get();
+    let effective_series = Signal::derive(move || {
+        let raw = series.get();
+        if !smooth.get() {
+            return raw;
+        }
+        raw.into_iter()
+            .map(|mut s| {
+                s.points = smooth_points(&s.points, 5);
+                s
+            })
+            .collect()
+    });
+
+    let bounds = Signal::derive(move || {
+        let data = effective_series.get();
         let mut xmin = f64::INFINITY;
         let mut xmax = f64::NEG_INFINITY;
         let mut ymin = f64::INFINITY;
@@ -446,7 +473,7 @@ pub fn LineChart(
             }
         }
         if !xmin.is_finite() || !ymin.is_finite() {
-            return view! { <div class="chart-empty">"No data points yet."</div> }.into_view();
+            return None;
         }
         if (xmax - xmin).abs() < 1e-9 {
             xmax = xmin + 1.0;
@@ -454,6 +481,73 @@ pub fn LineChart(
         let y_span = (ymax - ymin).max(1e-6);
         ymin -= y_span * 0.08;
         ymax += y_span * 0.08;
+        Some((xmin, xmax, ymin, ymax))
+    });
+
+    let hover_readout = move || {
+        let r = hover_ratio.get()?;
+        let (xmin, xmax, _, _) = bounds.get()?;
+        let target_x = xmin + r * (xmax - xmin);
+        let data = effective_series.get();
+        let mut step_val = None::<f64>;
+        let mut parts = Vec::new();
+        for s in &data {
+            if let Some(&(px, py)) = s
+                .points
+                .iter()
+                .filter(|(x, y)| x.is_finite() && y.is_finite())
+                .min_by(|a, b| {
+                    (a.0 - target_x)
+                        .abs()
+                        .partial_cmp(&(b.0 - target_x).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+            {
+                if step_val.is_none() {
+                    step_val = Some(px);
+                }
+                parts.push((s.label.clone(), s.color, py));
+            }
+        }
+        let step_val = step_val?;
+        Some(view! {
+            <div class="chart-readout mono">
+                <span class="chart-readout-step">{format!("{x_label} {step_val:.0}")}</span>
+                {parts
+                    .into_iter()
+                    .map(|(label, color, val)| {
+                        view! {
+                            <span class="chart-readout-val">
+                                <i class="legend-swatch" style=format!("background:{color}")></i>
+                                {format!("{label} {val:.4}")}
+                            </span>
+                        }
+                    })
+                    .collect_view()}
+            </div>
+        })
+    };
+
+    let legend = move || {
+        effective_series
+            .get()
+            .into_iter()
+            .map(|s| {
+                view! {
+                    <span class="legend-item">
+                        <i class="legend-swatch" style=format!("background:{}", s.color)></i>
+                        {s.label}
+                    </span>
+                }
+            })
+            .collect_view()
+    };
+
+    let plot = move || {
+        let data = effective_series.get();
+        let Some((xmin, xmax, ymin, ymax)) = bounds.get() else {
+            return view! { <div class="chart-empty">"No data points yet."</div> }.into_view();
+        };
         let y_span = ymax - ymin;
 
         let w: f64 = 760.0;
@@ -512,29 +606,131 @@ pub fn LineChart(
             })
             .collect_view();
 
-        let lines = data
+        let base_y = top + plot_h;
+        let grads = data
             .iter()
-            .map(|s| {
-                let points = s
-                    .points
-                    .iter()
-                    .filter(|(x, y)| x.is_finite() && y.is_finite())
-                    .map(|(x, y)| format!("{:.1},{:.1}", xmap(*x), ymap(*y)))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+            .enumerate()
+            .map(|(idx, s)| {
+                let id = format!("t4-chart-grad-{idx}");
                 view! {
-                    <polyline
-                        points=points
-                        fill="none"
-                        stroke=s.color
-                        stroke-width="1.6"
-                        vector-effect="non-scaling-stroke"
-                        stroke-linejoin="round"
-                        stroke-linecap="round"
-                    ></polyline>
+                    <linearGradient id=id x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color=s.color stop-opacity="0.14" />
+                        <stop offset="85%" stop-color=s.color stop-opacity="0.015" />
+                        <stop offset="100%" stop-color=s.color stop-opacity="0.0" />
+                    </linearGradient>
                 }
             })
             .collect_view();
+
+        let lines = data
+            .iter()
+            .enumerate()
+            .map(|(idx, s)| {
+                let coords: Vec<(f64, f64)> = s
+                    .points
+                    .iter()
+                    .filter(|(x, y)| x.is_finite() && y.is_finite())
+                    .map(|(x, y)| (xmap(*x), ymap(*y)))
+                    .collect();
+                let points = coords
+                    .iter()
+                    .map(|(x, y)| format!("{x:.1},{y:.1}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let area = if coords.len() >= 2 {
+                    let first_x = coords.first().map(|(x, _)| *x).unwrap_or(left);
+                    let last_x = coords.last().map(|(x, _)| *x).unwrap_or(left);
+                    let area_pts = format!("{first_x:.1},{base_y:.1} {points} {last_x:.1},{base_y:.1}");
+                    let fill_url = format!("url(#t4-chart-grad-{idx})");
+                    view! {
+                        <polygon points=area_pts fill=fill_url />
+                    }
+                    .into_view()
+                } else {
+                    ().into_view()
+                };
+                let tip = coords.last().copied().map(|(lx, ly)| {
+                    view! {
+                        <g>
+                            <circle cx=format!("{lx:.1}") cy=format!("{ly:.1}") r="5.5" fill=s.color fill-opacity="0.24" />
+                            <circle cx=format!("{lx:.1}") cy=format!("{ly:.1}") r="2.6" fill="#ffffff" stroke=s.color stroke-width="1.6" />
+                        </g>
+                    }
+                });
+                view! {
+                    <g>
+                        {area}
+                        <polyline
+                            points=points
+                            fill="none"
+                            stroke=s.color
+                            stroke-width="1.75"
+                            vector-effect="non-scaling-stroke"
+                            stroke-linejoin="round"
+                            stroke-linecap="round"
+                        ></polyline>
+                        {tip}
+                    </g>
+                }
+            })
+            .collect_view();
+
+        let crosshair = move || {
+            let r = hover_ratio.get()?;
+            let target_x = xmin + r * (xmax - xmin);
+            let cx = left + r * plot_w;
+            let dots = data
+                .iter()
+                .filter_map(|s| {
+                    let &(px, py) = s
+                        .points
+                        .iter()
+                        .filter(|(x, y)| x.is_finite() && y.is_finite())
+                        .min_by(|a, b| {
+                            (a.0 - target_x)
+                                .abs()
+                                .partial_cmp(&(b.0 - target_x).abs())
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })?;
+                    let sx = xmap(px);
+                    let sy = ymap(py);
+                    Some(view! {
+                        <g>
+                            <circle cx=format!("{sx:.1}") cy=format!("{sy:.1}") r="6" fill=s.color fill-opacity="0.22" />
+                            <circle cx=format!("{sx:.1}") cy=format!("{sy:.1}") r="3" fill="#000000" stroke=s.color stroke-width="1.8" />
+                        </g>
+                    })
+                })
+                .collect_view();
+            Some(view! {
+                <g class="chart-crosshair">
+                    <line
+                        x1=format!("{cx:.1}")
+                        x2=format!("{cx:.1}")
+                        y1=top.to_string()
+                        y2=base_y.to_string()
+                        stroke="rgba(255,255,255,0.28)"
+                        stroke-width="1"
+                        stroke-dasharray="2 3"
+                    />
+                    {dots}
+                </g>
+            })
+        };
+
+        let on_move = move |ev: web_sys::MouseEvent| {
+            use wasm_bindgen::JsCast;
+            if let Some(target) = ev.current_target() {
+                if let Ok(el) = target.dyn_into::<web_sys::Element>() {
+                    let rect = el.get_bounding_client_rect();
+                    if rect.width() > 0.0 {
+                        let svg_x = ((ev.client_x() as f64 - rect.left()) / rect.width()) * w;
+                        let ratio = ((svg_x - left) / plot_w).clamp(0.0, 1.0);
+                        hover_ratio.set(Some(ratio));
+                    }
+                }
+            }
+        };
 
         let y_title = if y_label.is_empty() {
             ().into_view()
@@ -555,7 +751,15 @@ pub fn LineChart(
         };
 
         view! {
-            <svg class="chart-svg" viewBox=format!("0 0 {w} {h}") role="img" aria-label="Metrics chart">
+            <svg
+                class="chart-svg interactive"
+                viewBox=format!("0 0 {w} {h}")
+                role="img"
+                aria-label="Metrics chart"
+                on:mousemove=on_move
+                on:mouseleave=move |_| hover_ratio.set(None)
+            >
+                <defs>{grads}</defs>
                 {grid}
                 {y_text}
                 {x_text}
@@ -563,6 +767,7 @@ pub fn LineChart(
                     class="axis-title" text-anchor="middle" dy="-12">{x_label}</text>
                 {y_title}
                 {lines}
+                {crosshair}
             </svg>
         }
         .into_view()
@@ -570,7 +775,21 @@ pub fn LineChart(
 
     view! {
         <div class="chart">
-            <div class="chart-legend">{legend}</div>
+            <div class="chart-bar">
+                <div class="chart-legend">{legend}</div>
+                <div class="chart-tools">
+                    {hover_readout}
+                    <button
+                        type="button"
+                        class="chart-toggle"
+                        class:active=move || smooth.get()
+                        on:click=move |_| smooth.update(|v| *v = !*v)
+                        title="Toggle 5-point moving average smoothing"
+                    >
+                        "Smooth"
+                    </button>
+                </div>
+            </div>
             <div class="chart-body">{plot}</div>
         </div>
     }

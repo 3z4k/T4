@@ -14,8 +14,6 @@ pub enum NavGroup {
 }
 
 impl NavGroup {
-    pub const ALL: [NavGroup; 3] = [NavGroup::Workspace, NavGroup::Tools, NavGroup::Application];
-
     pub fn label(self) -> &'static str {
         match self {
             NavGroup::Workspace => "Workspace",
@@ -215,7 +213,9 @@ pub struct AppCtx {
 impl AppCtx {
     pub fn new(settings: AppSettings) -> Self {
         let collapsed = settings.sidebar_collapsed;
-        let width = settings.sidebar_width.clamp(180.0, 420.0) as f64;
+        let width = (settings.sidebar_width as f64)
+            .min(204.0)
+            .clamp(172.0, 260.0);
         Self {
             settings: create_rw_signal(settings),
             ready: create_rw_signal(false),

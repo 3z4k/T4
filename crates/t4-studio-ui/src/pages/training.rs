@@ -223,7 +223,7 @@ pub fn TrainingPage() -> impl IntoView {
                         disabled=move || starting.get() || ctx.active_run()
                         on:click=start
                     >
-                        <Icon name="play" size=14 />
+                        <Icon name="t-run" size=13 />
                         {move || if starting.get() { "Starting…" } else { "Start run" }}
                     </button>
                 }.into_view()
@@ -238,7 +238,7 @@ pub fn TrainingPage() -> impl IntoView {
                             body="Create the demo workspace to get a small Qwen2-shaped checkpoint and a JSONL dataset, or import your own. No download is required."
                             icon_name="activity"
                             action=view! {
-                                <button class="btn btn-primary" on:click=demo><Icon name="zap" size=14 />"Create demo workspace"</button>
+                                <button class="btn btn-primary" on:click=demo><Icon name="t-spark" size=13 />"Create demo workspace"</button>
                             }.into_view()
                         />
                     </Panel>

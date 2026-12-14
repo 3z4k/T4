@@ -1,4 +1,5 @@
-//! Hardware telemetry: CPU, memory, CUDA availability and per-GPU metrics.
+//! Device Monitor: pure-black minimalist hardware telemetry — live RAM
+//! trajectory, active compute backend, and hairline host specifications.
 
 use leptos::*;
 use std::cell::Cell;
@@ -6,9 +7,19 @@ use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::api;
-use crate::components::{Badge, EmptyState, ErrorBanner, Icon, Loading, Meter, Panel, PanelHead};
-use crate::pages::PageHeader;
-use crate::state::{format_bytes, format_opt_bytes, format_opt_percent, AppCtx, Page};
+use crate::components::{
+    Badge, ChartSeries, CopyButton, ErrorBanner, LineChart, Loading, ProgressBar,
+};
+use crate::state::{format_bytes, format_opt_bytes, format_opt_percent, AppCtx};
+
+fn compute_ram_pct(info: &t4_studio_api::SystemInfo) -> Option<f64> {
+    match (info.total_ram, info.available_ram) {
+        (Some(total), Some(avail)) if total > 0 => {
+            Some(((total.saturating_sub(avail)) as f64 / total as f64) * 100.0)
+        }
+        _ => None,
+    }
+}
 
 #[component]
 pub fn DevicesPage() -> impl IntoView {
@@ -16,22 +27,49 @@ pub fn DevicesPage() -> impl IntoView {
     let system = create_rw_signal(ctx.system.get_untracked());
     let error = create_rw_signal(None::<String>);
     let loading = create_rw_signal(ctx.system.get_untracked().is_none());
+    let ram_history = create_rw_signal(Vec::<(f64, f64)>::new());
+    let sample_idx = Rc::new(Cell::new(0usize));
 
-    create_effect(move |_| {
-        let _ = ctx.data_revision.get();
-        loading.set(true);
-        spawn_local(async move {
-            match api::get_devices().await {
-                Ok(info) => {
-                    system.set(Some(info.clone()));
-                    ctx.system.set(Some(info));
-                    error.set(None);
-                }
-                Err(e) => error.set(Some(e)),
+    let push_sample = {
+        let sample_idx = sample_idx.clone();
+        move |info: &t4_studio_api::SystemInfo| {
+            if let Some(pct) = compute_ram_pct(info) {
+                let idx = sample_idx.get();
+                sample_idx.set(idx + 1);
+                ram_history.update(|h| {
+                    h.push((idx as f64, pct));
+                    if h.len() > 60 {
+                        h.remove(0);
+                    }
+                });
             }
-            loading.set(false);
+        }
+    };
+
+    if let Some(initial) = ctx.system.get_untracked() {
+        push_sample(&initial);
+    }
+
+    {
+        let push_sample = push_sample.clone();
+        create_effect(move |_| {
+            let _ = ctx.data_revision.get();
+            loading.set(true);
+            let push_sample = push_sample.clone();
+            spawn_local(async move {
+                match api::get_devices().await {
+                    Ok(info) => {
+                        push_sample(&info);
+                        system.set(Some(info.clone()));
+                        ctx.system.set(Some(info));
+                        error.set(None);
+                    }
+                    Err(e) => error.set(Some(e)),
+                }
+                loading.set(false);
+            });
         });
-    });
+    }
 
     let alive = Rc::new(Cell::new(true));
     let alive_cleanup = alive.clone();
@@ -43,174 +81,207 @@ pub fn DevicesPage() -> impl IntoView {
                 break;
             }
             if let Ok(info) = api::get_devices().await {
+                push_sample(&info);
                 system.set(Some(info.clone()));
                 ctx.system.set(Some(info));
             }
         }
     });
 
+    let ram_series = Signal::derive(move || {
+        let pts = ram_history.get();
+        if pts.is_empty() {
+            Vec::new()
+        } else {
+            vec![ChartSeries {
+                label: "System RAM %".into(),
+                color: "#fafafa",
+                points: pts,
+            }]
+        }
+    });
+
     view! {
-        <div class="page">
-            <PageHeader
-                page=Page::Devices
-                actions=view! {
-                    <button class="btn btn-sm btn-secondary" on:click=move |_| ctx.reload()><Icon name="refresh" size=14 />"Refresh"</button>
-                }.into_view()
-            />
+        <div class="page min-overview">
+            <div class="page-head">
+                <div class="page-head-text">
+                    <h1 class="page-title">"Device Monitor"</h1>
+                    <p class="page-desc">
+                        {move || {
+                            system
+                                .get()
+                                .map(|s| {
+                                    format!(
+                                        "{} · {} {} · live telemetry (2.5s)",
+                                        s.cpu_model.unwrap_or_else(|| "Local host".into()),
+                                        s.os,
+                                        s.arch
+                                    )
+                                })
+                                .unwrap_or_else(|| "Live hardware telemetry".into())
+                        }}
+                    </p>
+                </div>
+            </div>
+
             <ErrorBanner message=Signal::derive(move || error.get()) on_retry=Callback::new(move |_| ctx.reload()) />
             <Show when=move || loading.get() && system.get().is_none()><Loading rows=3 /></Show>
+
             <Show when=move || system.get().is_some()>
                 {move || {
                     let Some(info) = system.get() else { return ().into_view() };
-                    let gpu_count = info.devices.len();
-                    let has_devices = !info.devices.is_empty();
                     let cuda = info.cuda_available;
-                    let cuda_error = info.cuda_error.clone();
-                    let devices = store_value(info.devices.clone());
-                    let total_ram = info.total_ram;
-                    let available_ram = info.available_ram;
-                    let ram_pct = Signal::derive(move || match (total_ram, available_ram) {
-                        (Some(total), Some(available)) if total > 0 => {
-                            (total.saturating_sub(available) as f64 / total as f64) * 100.0
-                        }
-                        _ => 0.0,
-                    });
+                    let gpu_count = info.devices.len();
+                    let devices = info.devices.clone();
+                    let pct_val = compute_ram_pct(&info).unwrap_or(0.0);
+                    let ram_pct = Signal::derive(move || pct_val);
+                    let used_str = match (info.total_ram, info.available_ram) {
+                        (Some(t), Some(a)) => format!("{} / {}", format_bytes(t.saturating_sub(a)), format_bytes(t)),
+                        (Some(t), None) => format_bytes(t),
+                        _ => "—".into(),
+                    };
+                    let avail_str = info.available_ram.map(format_bytes).unwrap_or_else(|| "—".into());
+                    let total_str = info.total_ram.map(format_bytes).unwrap_or_else(|| "—".into());
+                    let cpu_name = info.cpu_model.clone().unwrap_or_else(|| "Unknown".into());
+                    let data_dir = info.data_dir.clone();
+
                     view! {
-                        <div class="stack">
-                            <div class="stat-strip">
-                                <div class="stat-cell static">
-                                    <span class="stat-cell-icon"><Icon name="cpu" size=15 /></span>
-                                    <span class=format!("stat-cell-value {}", if cuda { "tone-ok" } else { "tone-muted" })>{if cuda { "Available" } else { "Unavailable" }}</span>
-                                    <span class="stat-cell-label">"CUDA"</span>
-                                </div>
-                                <div class="stat-cell static">
-                                    <span class="stat-cell-icon"><Icon name="layers" size=15 /></span>
-                                    <span class="stat-cell-value">{gpu_count}</span>
-                                    <span class="stat-cell-label">"CUDA devices"</span>
-                                </div>
-                                <div class="stat-cell static">
-                                    <span class="stat-cell-icon"><Icon name="activity" size=15 /></span>
-                                    <span class="stat-cell-value">{info.cpu_threads}</span>
-                                    <span class="stat-cell-label">"CPU threads"</span>
-                                </div>
-                                <div class="stat-cell static">
-                                    <span class="stat-cell-icon"><Icon name="memory" size=15 /></span>
-                                    <span class="stat-cell-value">{info.total_ram.map(format_bytes).unwrap_or_else(|| "—".into())}</span>
-                                    <span class="stat-cell-label">"System RAM"</span>
-                                </div>
-                                <div class="stat-cell static">
-                                    <span class="stat-cell-icon"><Icon name="activity" size=15 /></span>
-                                    <span class="stat-cell-value">{format_opt_bytes(info.process_rss)}</span>
-                                    <span class="stat-cell-label">"Process RSS"</span>
-                                </div>
+                        <section class="min-kpi-strip four" aria-label="Hardware metrics">
+                            <div class="min-kpi">
+                                <span class="min-kpi-label">"Memory"</span>
+                                <span class="min-kpi-val">{format!("{pct_val:.0}%")}</span>
+                                <span class="min-kpi-sub">{used_str.clone()}</span>
+                            </div>
+                            <div class="min-kpi">
+                                <span class="min-kpi-label">"Process RSS"</span>
+                                <span class="min-kpi-val">{format_opt_bytes(info.process_rss)}</span>
+                                <span class="min-kpi-sub">"T4 Studio footprint"</span>
+                            </div>
+                            <div class="min-kpi">
+                                <span class="min-kpi-label">"Processor"</span>
+                                <span class="min-kpi-val">{format!("{} threads", info.cpu_threads)}</span>
+                                <span class="min-kpi-sub">{cpu_name.clone()}</span>
+                            </div>
+                            <div class="min-kpi">
+                                <span class="min-kpi-label">"Compute"</span>
+                                <span class="min-kpi-val">{if cuda { format!("CUDA ({gpu_count})") } else { "CPU".into() }}</span>
+                                <span class="min-kpi-sub">{format!("{} · {}", info.os, info.arch)}</span>
+                            </div>
+                        </section>
+
+                        <div class="min-split">
+                            <div class="min-col">
+                                <section class="min-section">
+                                    <div class="min-section-head">
+                                        <h2 class="min-section-title">"Memory utilization"</h2>
+                                        <span class="min-section-meta">{used_str.clone()}</span>
+                                    </div>
+                                    <ProgressBar value=ram_pct />
+                                    <div class="min-chart-frame">
+                                        <LineChart series=ram_series height=200.0 x_label="sample" y_label="%" />
+                                    </div>
+                                </section>
+
+                                <section class="min-section">
+                                    <div class="min-section-head">
+                                        <h2 class="min-section-title">"Accelerators"</h2>
+                                        <span class="min-section-meta">
+                                            {if cuda { format!("{gpu_count} active") } else { "CPU reference path".into() }}
+                                        </span>
+                                    </div>
+                                    {if devices.is_empty() {
+                                        view! {
+                                            <div class="min-meta-list">
+                                                <div class="min-meta-row">
+                                                    <span>"Active backend"</span>
+                                                    <span>"T4 Rust CPU engine"</span>
+                                                </div>
+                                                <div class="min-meta-row">
+                                                    <span>"CUDA runtime"</span>
+                                                    <span class="muted">"Not present on host"</span>
+                                                </div>
+                                            </div>
+                                        }.into_view()
+                                    } else {
+                                        view! {
+                                            <div class="stack">
+                                                {devices.into_iter().map(|gpu| {
+                                                    let used = gpu.used_memory;
+                                                    let total = gpu.total_memory;
+                                                    let gpu_pct = Signal::derive(move || match used {
+                                                        Some(u) if total > 0 => (u as f64 / total as f64) * 100.0,
+                                                        _ => 0.0,
+                                                    });
+                                                    view! {
+                                                        <div class="min-section">
+                                                            <div class="min-section-head">
+                                                                <span class="min-section-title">{format!("GPU {} · {}", gpu.index, gpu.name)}</span>
+                                                                <div class="row">
+                                                                    <Badge text=gpu.capability.clone() tone="muted" />
+                                                                    <span class="min-section-meta">{format_opt_percent(gpu.utilization_percent)}</span>
+                                                                </div>
+                                                            </div>
+                                                            <ProgressBar value=gpu_pct />
+                                                            <div class="min-meta-list">
+                                                                <div class="min-meta-row">
+                                                                    <span>"VRAM"</span>
+                                                                    <span>{format!("{} / {}", format_opt_bytes(used), format_bytes(total))}</span>
+                                                                </div>
+                                                                <div class="min-meta-row">
+                                                                    <span>"Temperature"</span>
+                                                                    <span>{gpu.temperature_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(|| "—".into())}</span>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                }).collect_view()}
+                                            </div>
+                                        }.into_view()
+                                    }}
+                                </section>
                             </div>
 
-                            {if cuda {
-                                ().into_view()
-                            } else {
-                                view! {
-                                    <div class="notice">
-                                        <Icon name="info" size=15 />
-                                        <div>
-                                            <strong>"CUDA is unavailable on this machine."</strong>
-                                            <span title=cuda_error.clone().unwrap_or_default()>
-                                                "Training uses the CPU reference path. GPU utilisation, VRAM and temperature stay unavailable rather than being reported as zero."
-                                            </span>
+                            <aside class="min-side">
+                                <section class="min-section">
+                                    <div class="min-section-head">
+                                        <h2 class="min-section-title">"Host"</h2>
+                                        <CopyButton text=Signal::derive({
+                                            let dir = data_dir.clone();
+                                            move || dir.clone()
+                                        }) label="Copy dir" />
+                                    </div>
+                                    <div class="min-meta-list">
+                                        <div class="min-meta-row">
+                                            <span>"CPU"</span>
+                                            <span>{cpu_name}</span>
+                                        </div>
+                                        <div class="min-meta-row">
+                                            <span>"Platform"</span>
+                                            <span>{format!("{} · {}", info.os, info.arch)}</span>
+                                        </div>
+                                        <div class="min-meta-row">
+                                            <span>"Threads"</span>
+                                            <span>{info.cpu_threads}</span>
+                                        </div>
+                                        <div class="min-meta-row">
+                                            <span>"Total RAM"</span>
+                                            <span>{total_str}</span>
+                                        </div>
+                                        <div class="min-meta-row">
+                                            <span>"Available"</span>
+                                            <span>{avail_str}</span>
+                                        </div>
+                                        <div class="min-meta-row">
+                                            <span>"Process RSS"</span>
+                                            <span>{format_opt_bytes(info.process_rss)}</span>
+                                        </div>
+                                        <div class="min-meta-row">
+                                            <span>"T4 engine"</span>
+                                            <span>{format!("v{}", info.t4_version)}</span>
                                         </div>
                                     </div>
-                                }.into_view()
-                            }}
-
-                            <Show
-                                when=move || has_devices
-                                fallback=move || view! {
-                                    <Panel>
-                                        <EmptyState
-                                            title="No CUDA device"
-                                            body="No NVIDIA device was enumerated. CPU and system memory telemetry below is read from the OS."
-                                            icon_name="cpu"
-                                        />
-                                    </Panel>
-                                }
-                            >
-                                <For each=move || devices.with_value(|v| v.clone()) key=|g| g.index let:gpu>
-                                    {
-                                        let index = gpu.index;
-                                        let name = gpu.name.clone();
-                                        let capability = gpu.capability.clone();
-                                        let total = gpu.total_memory;
-                                        let used = gpu.used_memory;
-                                        let free = gpu.free_memory;
-                                        let utilization = gpu.utilization_percent;
-                                        let temperature = gpu.temperature_c;
-                                        let source = gpu.source.clone();
-                                        let mem_pct = Signal::derive(move || {
-                                            match (used, total) {
-                                                (Some(used), total) if total > 0 => used as f64 / total as f64 * 100.0,
-                                                _ => 0.0,
-                                            }
-                                        });
-                                        let mem_label = Signal::derive(move || {
-                                            match used {
-                                                Some(used) => format!("{} / {}", format_bytes(used), format_bytes(total)),
-                                                None => format!("— / {}", format_bytes(total)),
-                                            }
-                                        });
-                                        view! {
-                                            <Panel>
-                                                <PanelHead
-                                                    title=format!("GPU {index} · {name}")
-                                                    actions=view! {
-                                                        <Badge text=source.clone() tone="muted" />
-                                                        <Badge text=capability.clone() tone="muted" />
-                                                    }.into_view()
-                                                />
-                                                <div class="panel-body">
-                                                    <Meter label="VRAM allocated" value=mem_pct display=mem_label />
-                                                    <div class="metric-row">
-                                                        <div class="metric"><span class="metric-label">"Total VRAM"</span><strong class="metric-value mono">{format_bytes(total)}</strong></div>
-                                                        <div class="metric"><span class="metric-label">"Allocated"</span><strong class="metric-value mono">{format_opt_bytes(used)}</strong></div>
-                                                        <div class="metric"><span class="metric-label">"Free"</span><strong class="metric-value mono">{format_opt_bytes(free)}</strong></div>
-                                                        <div class="metric"><span class="metric-label">"GPU utilization"</span><strong class="metric-value mono">{format_opt_percent(utilization)}</strong></div>
-                                                        <div class="metric"><span class="metric-label">"Temperature"</span><strong class="metric-value mono">{temperature.map(|v| format!("{v:.0} °C")).unwrap_or_else(|| "Unavailable".into())}</strong></div>
-                                                        <div class="metric"><span class="metric-label">"Peak VRAM"</span><strong class="metric-value mono muted">"Not reported"</strong></div>
-                                                    </div>
-                                                    <p class="hint">"Utilisation, allocated VRAM and temperature come from NVML. Peak VRAM is not exposed by this backend, so it is labelled rather than invented."</p>
-                                                </div>
-                                            </Panel>
-                                        }
-                                    }
-                                </For>
-                            </Show>
-
-                            <Panel>
-                                <PanelHead title="Host" sub="CPU, memory and runtime" />
-                                <div class="panel-body">
-                                    <div class="kv-grid">
-                                        <div class="kv wide"><span class="kv-label">"CPU"</span><span class="kv-value">{info.cpu_model.clone().unwrap_or_else(|| "Unknown".into())}</span></div>
-                                        <div class="kv"><span class="kv-label">"Operating system"</span><span class="kv-value">{format!("{} · {}", info.os, info.arch)}</span></div>
-                                        <div class="kv"><span class="kv-label">"Threads"</span><span class="kv-value mono">{info.cpu_threads}</span></div>
-                                        <div class="kv"><span class="kv-label">"Total RAM"</span><span class="kv-value mono">{info.total_ram.map(format_bytes).unwrap_or_else(|| "Unavailable".into())}</span></div>
-                                        <div class="kv"><span class="kv-label">"Available RAM"</span><span class="kv-value mono">{info.available_ram.map(format_bytes).unwrap_or_else(|| "Unavailable".into())}</span></div>
-                                        <div class="kv"><span class="kv-label">"Process RSS"</span><span class="kv-value mono">{format_opt_bytes(info.process_rss)}</span></div>
-                                        <div class="kv"><span class="kv-label">"T4 version"</span><span class="kv-value mono">{info.t4_version.clone()}</span></div>
-                                        <div class="kv wide"><span class="kv-label">"Data directory"</span><span class="kv-value mono">{info.data_dir.clone()}</span></div>
-                                    </div>
-                                    <Meter
-                                        label="System memory in use"
-                                        value=ram_pct
-                                        display=Signal::derive(move || match (total_ram, available_ram) {
-                                            (Some(total), Some(available)) => format!(
-                                                "{} / {}",
-                                                format_bytes(total.saturating_sub(available)),
-                                                format_bytes(total)
-                                            ),
-                                            _ => "Unavailable".into(),
-                                        })
-                                    />
-                                    <p class="hint">"CPU and RAM are read from the OS. GPU metrics require a working NVIDIA driver and NVML; unsupported fields stay unavailable."</p>
-                                </div>
-                            </Panel>
+                                </section>
+                            </aside>
                         </div>
                     }.into_view()
                 }}
