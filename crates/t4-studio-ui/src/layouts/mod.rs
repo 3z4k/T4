@@ -1,9 +1,7 @@
 //! Application shell: grouped sidebar, contextual top bar, status bar and the
 //! global command palette.
 
-mod navigation;
 use leptos::*;
-use navigation::{page_symbol, symbol};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -129,7 +127,7 @@ fn Sidebar(
                 aria-current=move || if ctx.page.get() == page { "page" } else { "false" }
                 on:click=move |_| ctx.navigate(page)
             >
-                <span class="nav-icon">{page_symbol(page)}</span>
+                <span class="nav-icon"><Icon name=page.icon() size=14 /></span>
                 <span class="nav-label" class:hide=move || ctx.sidebar_collapsed.get()>
                     {page.title()}
                 </span>
@@ -202,7 +200,7 @@ fn Sidebar(
                     }
                 >
                     <Show when=move || ctx.sidebar_collapsed.get()><Logo width=24 /></Show>
-                    {symbol("M4 3h12q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2 M8 3v14")}
+                    <Icon name="panel-left" size=14 />
                 </button>
             </div>
             <div class="side-quick">
@@ -212,7 +210,7 @@ fn Sidebar(
                     aria-label="New training run"
                     on:click=move |_| ctx.navigate(Page::Training)
                 >
-                    {symbol("M10 3v14 M3 10h14")}
+                    <Icon name="t-run" size=12 />
                     <span class:hide=move || ctx.sidebar_collapsed.get()>"New run"</span>
                     <svg class="run-motif" width="64" height="36" viewBox="0 0 64 36" fill="currentColor" aria-hidden="true">
                         <path opacity=".18" d="M0 24h4v4H0z M12 12h4v4h-4z M24 18h4v4h-4z M30 6h4v4h-4z M42 0h4v4h-4z M48 12h4v4h-4z M60 6h4v4h-4z" />

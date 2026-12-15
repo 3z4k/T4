@@ -426,7 +426,7 @@ kbd {
   margin: auto;
 }
 
-.sidebar.collapsed .side-collapse:not(:hover, :focus-visible) svg:not(.t4-logo),
+.sidebar.collapsed .side-collapse:not(:hover, :focus-visible) .icon-wrap,
 .sidebar.collapsed .side-collapse:is(:hover, :focus-visible) .t4-logo {
   display: none;
 }
