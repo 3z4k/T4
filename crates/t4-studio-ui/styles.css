@@ -2118,7 +2118,7 @@ kbd {
 
 .training-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(350px, 440px);
+  grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
   gap: var(--sp-8);
   align-items: start;
 }
@@ -2137,13 +2137,6 @@ kbd {
   max-height: calc(100vh - 140px);
   overflow: auto;
   padding-right: 2px;
-}
-
-.run-note {
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  font-family: var(--font-mono);
-  text-align: right;
 }
 
 .monitor-panel .panel-body {
@@ -2691,7 +2684,7 @@ kbd {
 
 /* --------------------------------------------------------------- responsive */
 
-@media (max-width: 1200px) {
+@media (max-width: 1060px) {
   .training-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -3962,3 +3955,70 @@ button.min-kpi:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Quiet forms use surface contrast at rest and outlines on focus. */
+.training-page .page-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
+  box-shadow: 0 calc(-1 * var(--sp-7)) var(--bg);
+  padding-block: var(--sp-4) var(--sp-6);
+  align-items: center;
+}
+
+.training-page .page-desc { display: none; }
+.training-page .training-grid { gap: var(--sp-11); }
+.training-page .monitor-col { top: calc(var(--h-control) + var(--sp-10)); }
+.training-page .stack { gap: var(--sp-9); }
+
+.training-page :is(.panel, .panel-head, .metric-row, .metric, .min-meta-row, .segmented) {
+  border: none;
+}
+.training-page .panel-head { padding: 0; }
+.training-page .panel-body { padding: var(--sp-6) 0 0; }
+.training-page .panel-title { font-size: var(--fs-md); }
+.training-page .form-grid { gap: var(--sp-6) var(--sp-7); }
+
+.training-page :is(.input, .select, .input-row .btn, .segmented) {
+  background-color: var(--surface-2);
+  border-color: transparent;
+  box-shadow: none;
+}
+.training-page :is(.input, .select, .input-row .btn):hover,
+.training-page .seg-btn.active {
+  background-color: var(--surface-3);
+}
+.training-page :is(.input, .select, .input-row .btn):focus-visible {
+  outline: 1px solid var(--text-2);
+  outline-offset: 1px;
+}
+.training-page .input[type="number"]::-webkit-inner-spin-button {
+  opacity: 0;
+}
+.training-page .input[type="number"]:is(:hover, :focus)::-webkit-inner-spin-button {
+  opacity: 1;
+}
+.training-page :is(.field-label, .metric-label, .min-meta-row) {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--info);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.training-page :is(.field-note, .field-hint, .hint) { color: var(--info); }
+.training-page .monitor-col .panel {
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  padding: var(--sp-7);
+}
+.training-page .monitor-col .panel-body { padding-top: var(--sp-4); }
+.training-page .metric-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-6);
+}
+.training-page .metric {
+  padding: 0;
+  gap: var(--sp-2);
+}
+.training-page .metric-label { white-space: normal; }

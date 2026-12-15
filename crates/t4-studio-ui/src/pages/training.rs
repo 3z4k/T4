@@ -247,7 +247,7 @@ pub fn TrainingPage() -> impl IntoView {
                 <div class="training-grid">
                     <div class="config-col stack">
                         <Panel>
-                            <PanelHead title="Run setup" sub="Model, data and output" />
+                            <PanelHead title="Run setup" />
                             <div class="panel-body form-grid">
                                 <Field label="Model">
                                     <div class="input-row">
@@ -293,7 +293,7 @@ pub fn TrainingPage() -> impl IntoView {
                                 <Field label="Output directory">
                                     <div class="input-row">
                                         <input class="input mono" prop:value=move || cfg.get().output_dir on:input=move |ev| set_text(|c, v| c.output_dir = v, event_target_value(&ev)) />
-                                        <button class="btn btn-secondary" on:click=browse_output><Icon name="folder" size=14 /></button>
+                                        <button class="btn btn-secondary" title="Browse for an output directory" on:click=browse_output><Icon name="folder" size=14 /></button>
                                     </div>
                                 </Field>
                             </div>
@@ -310,7 +310,7 @@ pub fn TrainingPage() -> impl IntoView {
                                 view! {
                                     <div class="stack">
                                         <Panel>
-                                            <PanelHead title="Optimization" sub="Core training hyperparameters" />
+                                            <PanelHead title="Optimization" />
                                             <div class="panel-body form-grid">
                                                 <Field label="Training mode">
                                                     <select class="select" prop:value=move || cfg.get().mode on:change=move |ev| set_text(|c, v| c.mode = v, event_target_value(&ev))>
@@ -360,7 +360,7 @@ pub fn TrainingPage() -> impl IntoView {
                                         </Panel>
                                         <Show when=move || mode.get() != "full">
                                             <Panel>
-                                                <PanelHead title="Adapter" sub="LoRA and QLoRA settings" />
+                                                <PanelHead title="Adapter" />
                                                 <div class="panel-body form-grid">
                                                     <Field label="LoRA rank">
                                                         <input class="input mono" type="number" min="1" prop:value=move || cfg.get().lora_rank.to_string() on:input=move |ev| set_usize(|c, v| c.lora_rank = v, event_target_value(&ev)) />
@@ -411,7 +411,7 @@ pub fn TrainingPage() -> impl IntoView {
                                                     <input class="input" prop:value=move || cfg.get().export_name on:input=move |ev| set_text(|c, v| c.export_name = v, event_target_value(&ev)) />
                                                 </Field>
                                             </div>
-                                            <p class="hint pad">"The trainer is CPU-only in this build. CUDA monitoring is real on the Device Monitor page; CUDA kernels are not wired into the training loop."</p>
+                                            <p class="hint">"Studio trains on CPU. Device Monitor can still show CUDA activity."</p>
                                         </Panel>
                                     </div>
                                 }.into_view()
@@ -500,7 +500,7 @@ pub fn TrainingPage() -> impl IntoView {
                                             </div>
                                             <div class="notice subtle">
                                                 <Icon name="info" size=14 />
-                                                <span>"Distributed data parallel is implemented in the T4 engine and available from the CLI. Studio does not expose a distributed launcher yet."</span>
+                                                <span>"Use the CLI for distributed training."</span>
                                             </div>
                                         </Panel>
                                     </div>
@@ -508,13 +508,30 @@ pub fn TrainingPage() -> impl IntoView {
                             }
                         }}
 
-                        <div class="run-note">
-                            {move || format!("{} · {}", mode_label(&mode.get()), if cfg.get().device == "cpu" { "CPU reference path" } else { "CUDA" })}
-                        </div>
                     </div>
 
                     <div class="monitor-col">
-                        <MonitorPanel />
+                        <Show
+                            when=move || matches!(ctx.status.get().state.as_str(), "" | "idle")
+                            fallback=|| view! { <MonitorPanel /> }
+                        >
+                            <Panel>
+                                <PanelHead title="Run summary" />
+                                <div class="panel-body">
+                                    <div class="min-meta-row"><span>"Method"</span><span>{move || mode_label(&mode.get())}</span></div>
+                                    <div class="min-meta-row"><span>"Epochs"</span><span>{move || cfg.get().epochs}</span></div>
+                                    <div class="min-meta-row" title="Batch size × gradient accumulation">
+                                        <span>"Effective batch size"</span>
+                                        <span>{move || cfg.with(|c| c.batch_size.checked_mul(c.grad_accum).map(|n| n.to_string()).unwrap_or_else(|| "Out of range".into()))}</span>
+                                    </div>
+                                    <div class="min-meta-row"><span>"Device"</span><span>{move || cfg.get().device.to_uppercase()}</span></div>
+                                    <div class="min-meta-row"><span>"Precision"</span><span>{move || cfg.get().precision}</span></div>
+                                    <div class="min-meta-row"><span>"Export"</span><span>{move || match cfg.get().export_after.as_str() {
+                                        "gguf" => "GGUF", "safetensors" => "Safetensors", _ => "None"
+                                    }}</span></div>
+                                </div>
+                            </Panel>
+                        </Show>
                     </div>
                 </div>
                 <TrainingLog />
@@ -568,7 +585,6 @@ fn MonitorPanel() -> impl IntoView {
         <Panel class="monitor-panel">
             <PanelHead
                 title="Run monitor"
-                sub="Live trainer telemetry"
                 actions=view! {
                     <StatePill state=Signal::derive(move || status().state) />
                 }.into_view()
@@ -604,7 +620,9 @@ fn MonitorPanel() -> impl IntoView {
                     <Metric label="VRAM" value=Signal::derive(move || format_opt_bytes(status().vram_used)) />
                     <Metric label="Best loss" value=Signal::derive(move || format_float(status().best_loss, 4)) />
                 </div>
-                <LineChart series=series height=200.0 x_label="micro-batch" />
+                <Show when=move || !series.get().is_empty()>
+                    <LineChart series=series height=200.0 x_label="micro-batch" />
+                </Show>
             </div>
         </Panel>
     }
@@ -626,26 +644,23 @@ fn TrainingLog() -> impl IntoView {
             .collect::<Vec<_>>()
     };
     view! {
-        <Panel class="log-panel">
-            <PanelHead
-                title="Run log"
-                actions=view! {
-                    <button class="btn btn-sm btn-ghost" on:click=move |_| ctx.navigate(Page::Logs)>"All logs" <Icon name="arrow-right" size=13 /></button>
-                }.into_view()
-            />
-            <div class="log-tail">
-                <Show
-                    when=move || !lines().is_empty()
-                    fallback=|| view! { <div class="muted small">"Training log lines appear when a run starts."</div> }
-                >
+        <Show when=move || !lines().is_empty()>
+            <Panel class="log-panel">
+                <PanelHead
+                    title="Run log"
+                    actions=view! {
+                        <button class="btn btn-sm btn-ghost" on:click=move |_| ctx.navigate(Page::Logs)>"All logs" <Icon name="arrow-right" size=13 /></button>
+                    }.into_view()
+                />
+                <div class="log-tail">
                     <For each=lines key=|l| l.seq let:line>
                         <div class=format!("log-line {}", line.level)>
                             <span class="log-src">{line.source.clone()}</span>
                             <span class="log-msg">{line.message.clone()}</span>
                         </div>
                     </For>
-                </Show>
-            </div>
-        </Panel>
+                </div>
+            </Panel>
+        </Show>
     }
 }
