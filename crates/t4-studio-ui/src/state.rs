@@ -213,9 +213,7 @@ pub struct AppCtx {
 impl AppCtx {
     pub fn new(settings: AppSettings) -> Self {
         let collapsed = settings.sidebar_collapsed;
-        let width = (settings.sidebar_width as f64)
-            .min(204.0)
-            .clamp(172.0, 260.0);
+        let width = settings.sidebar_width.clamp(190.0, 420.0) as f64;
         Self {
             settings: create_rw_signal(settings),
             ready: create_rw_signal(false),

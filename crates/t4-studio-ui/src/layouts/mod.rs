@@ -1,7 +1,9 @@
 //! Application shell: grouped sidebar, contextual top bar, status bar and the
 //! global command palette.
 
+mod navigation;
 use leptos::*;
+use navigation::{page_symbol, symbol};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -65,7 +67,7 @@ pub fn AppShell() -> impl IntoView {
     let on_move = move |ev: web_sys::PointerEvent| {
         if resizing.get_untracked() {
             let delta = ev.client_x() as f64 - start_x.get_untracked();
-            let width = (start_w.get_untracked() + delta).clamp(172.0, 260.0);
+            let width = (start_w.get_untracked() + delta).clamp(190.0, 420.0);
             ctx.sidebar_width.set(width);
         }
     };
@@ -112,9 +114,9 @@ fn Sidebar(
     let ctx = expect_context::<AppCtx>();
     let width = move || {
         if ctx.sidebar_collapsed.get() {
-            52.0
+            60.0
         } else {
-            ctx.sidebar_width.get().clamp(172.0, 260.0)
+            ctx.sidebar_width.get().clamp(190.0, 420.0)
         }
     };
     let nav_btn = move |page: Page, right_tag: Option<String>| {
@@ -123,20 +125,11 @@ fn Sidebar(
                 class="nav-item"
                 class:active=move || ctx.page.get() == page
                 aria-label=page.title()
-                data-tip=move || {
-                    if ctx.sidebar_collapsed.get() {
-                        match page.shortcut() {
-                            Some(k) => format!("{}  ⌘{k}", page.title()),
-                            None => page.title().to_string(),
-                        }
-                    } else {
-                        String::new()
-                    }
-                }
-                aria-current=move || (ctx.page.get() == page).to_string()
+                title=page.shortcut().map_or_else(|| page.title().to_string(), |k| format!("{}  ⌘{k}", page.title()))
+                aria-current=move || if ctx.page.get() == page { "page" } else { "false" }
                 on:click=move |_| ctx.navigate(page)
             >
-                <span class="nav-icon"><Icon name=page.icon() size=14 /></span>
+                <span class="nav-icon">{page_symbol(page)}</span>
                 <span class="nav-label" class:hide=move || ctx.sidebar_collapsed.get()>
                     {page.title()}
                 </span>
@@ -171,7 +164,7 @@ fn Sidebar(
     let group_block = move |group: NavGroup| {
         let collapsed = move || ctx.sidebar_collapsed.get();
         view! {
-            <div class="nav-group">
+            <div class="nav-group" role="group" aria-label=group.label()>
                 <div class="nav-group-label" class:hide=collapsed>
                     {group.label()}
                 </div>
@@ -194,35 +187,39 @@ fn Sidebar(
         >
             <div class="mac-title-spacer" data-tauri-drag-region=""></div>
             <div class="brand" data-tauri-drag-region="">
-                <div class="brand-left">
-                    <div class="brand-logo"><Logo width=20 /></div>
-                    <div class="brand-text" class:hide=move || ctx.sidebar_collapsed.get()>
-                        <strong>"T4 Studio"</strong>
-                    </div>
+                <div class="brand-left" class:hide=move || ctx.sidebar_collapsed.get()>
+                    <Logo width=26 />
+                    <strong>"Studio"</strong>
                 </div>
                 <button
-                    class="icon-btn side-collapse"
-                    class:hide=move || ctx.sidebar_collapsed.get()
-                    title="Collapse sidebar (⌘B)"
-                    aria-label="Collapse sidebar"
+                    class="side-collapse"
+                    title=move || if ctx.sidebar_collapsed.get() { "Expand sidebar (⌘B)" } else { "Collapse sidebar (⌘B)" }
+                    aria-label="Toggle sidebar"
+                    aria-expanded=move || (!ctx.sidebar_collapsed.get()).to_string()
                     on:click=move |_| {
                         ctx.sidebar_collapsed.update(|v| *v = !*v);
                         save_ui(ctx);
                     }
                 >
-                    <Icon name="panel-left" size=14 />
+                    <Show when=move || ctx.sidebar_collapsed.get()><Logo width=24 /></Show>
+                    {symbol("M4 3h12q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2 M8 3v14")}
                 </button>
             </div>
-
             <div class="side-quick">
                 <button
                     class="side-new-btn"
                     title="New training run (⌘4)"
+                    aria-label="New training run"
                     on:click=move |_| ctx.navigate(Page::Training)
                 >
-                    <span class="nav-icon"><Icon name="t-run" size=12 /></span>
-                    <span class="side-new-label" class:hide=move || ctx.sidebar_collapsed.get()>"New run"</span>
-                    <span class="nav-kbd" class:hide=move || ctx.sidebar_collapsed.get()>"⌘4"</span>
+                    {symbol("M10 3v14 M3 10h14")}
+                    <span class:hide=move || ctx.sidebar_collapsed.get()>"New run"</span>
+                    <svg class="run-motif" width="64" height="36" viewBox="0 0 64 36" fill="currentColor" aria-hidden="true">
+                        <path opacity=".18" d="M0 24h4v4H0z M12 12h4v4h-4z M24 18h4v4h-4z M30 6h4v4h-4z M42 0h4v4h-4z M48 12h4v4h-4z M60 6h4v4h-4z" />
+                        <path opacity=".36" d="M12 30h4v4h-4z M18 24h4v4h-4z M30 24h4v4h-4z M36 12h4v4h-4z M42 18h4v4h-4z M54 0h4v4h-4z M60 18h4v4h-4z" />
+                        <path opacity=".65" d="M24 30h4v4h-4z M36 30h4v4h-4z M36 18h4v4h-4z M48 24h4v4h-4z M54 12h4v4h-4z M60 30h4v4h-4z" />
+                        <path d="M42 24h4v4h-4z M48 30h4v4h-4z M54 18h4v4h-4z M54 30h4v4h-4z M60 24h4v4h-4z" />
+                    </svg>
                 </button>
             </div>
 
@@ -233,19 +230,6 @@ fn Sidebar(
             <div class="sidebar-bottom">
                 {nav_btn(Page::Settings, None)}
                 {nav_btn(Page::About, Some(format!("v{}", env!("CARGO_PKG_VERSION"))))}
-                <Show when=move || ctx.sidebar_collapsed.get()>
-                    <button
-                        class="nav-item"
-                        data-tip="Expand  ⌘B"
-                        aria-label="Expand sidebar"
-                        on:click=move |_| {
-                            ctx.sidebar_collapsed.update(|v| *v = !*v);
-                            save_ui(ctx);
-                        }
-                    >
-                        <span class="nav-icon"><Icon name="panel-left" size=14 /></span>
-                    </button>
-                </Show>
             </div>
 
             <div
